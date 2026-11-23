@@ -19,13 +19,7 @@ def get_chrome_context(playwright_instance, is_login=False):
         "--disable-renderer-backgrounding",
     ]
 
-    if not is_login:
-        # 収集時は画面外に配置（ユーザーの邪魔にならず、Google側には通常Chromeとして認識される）
-        args.extend([
-            "--window-position=-3200,-3200",
-            "--window-size=1280,900"
-        ])
-    else:
+    if is_login:
         args.extend([
             "--window-size=1280,900"
         ])
@@ -33,7 +27,7 @@ def get_chrome_context(playwright_instance, is_login=False):
     context = playwright_instance.chromium.launch_persistent_context(
         user_data_dir=str(AUTH_DIR),
         channel="chrome",  # 本物の Google Chrome を使用
-        headless=False,     # ヘッドレスではなく実ブラウザ（画面外配置）でGoogle検知を完全回避
+        headless=not is_login,  # 収集時は完全ヘッドレス（画面・タスクバーに一切表示されない）
         args=args,
         locale="ja-JP",
         viewport={"width": 1280, "height": 900}
