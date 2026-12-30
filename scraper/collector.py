@@ -14,6 +14,7 @@ from config import get_members
 
 BASE_DIR = Path(__file__).resolve().parent
 AUTH_DIR = BASE_DIR / "auth_profile"
+OUTPUT_DIR = BASE_DIR / "output"
 
 MEMBERS = get_members()
 
@@ -28,14 +29,26 @@ def collect_once(context, auto_deploy=True):
         page = prepare_page(context)
 
         captured_json = None
+        api_logs = []
 
         def handle_response(response):
             nonlocal captured_json
-            if "appsandusage" in response.url:
-                try:
-                    captured_json = response.text()
-                except Exception:
-                    pass
+            url = response.url
+            url_lower = url.lower()
+            if "appsandusage" in url_lower or "kidsmanagement" in url_lower:
+                method = response.request.method
+                status = response.status
+                content_type = response.headers.get("content-type", "")
+                if "appsandusage" in url_lower:
+                    try:
+                        text = response.text()
+                        api_logs.append(f"{method} {status} ({content_type}, len={len(text)}) {url[:140]}")
+                        if method != "OPTIONS" and status == 200 and text:
+                            captured_json = text
+                    except Exception as e:
+                        api_logs.append(f"{method} {status} ({content_type}, textエラー: {e}) {url[:140]}")
+                else:
+                    api_logs.append(f"{method} {status} ({content_type}) {url[:140]}")
 
         page.on("response", handle_response)
 
@@ -55,13 +68,42 @@ def collect_once(context, auto_deploy=True):
         for _ in range(35):
             if captured_json:
                 break
+            if "accounts.google.com" in page.url or "signin" in page.url:
+                break
             page.wait_for_timeout(1000)
 
-        page.close()
-
         if not captured_json:
+            final_url = page.url
+            try:
+                page_title = page.title()
+            except Exception as e:
+                page_title = f"(取得失敗: {e})"
+
             print(f"    [エラー] {member['name']} の appsandusage データを取得できませんでした。")
+            print(f"    [診断] Final URL: {final_url}")
+            print(f"    [診断] Page Title: {page_title}")
+            if "accounts.google.com" in final_url or "signin" in final_url:
+                print("    [診断] ロード後にログイン画面へリダイレクトされました。`python scraper/login.py` で再ログインしてください。")
+
+            if api_logs:
+                print(f"    [診断] 検出された関連レスポンス ({len(api_logs)} 件):")
+                for log_line in api_logs[-15:]:
+                    print(f"      - {log_line}")
+            else:
+                print("    [診断] appsandusage / kidsmanagement を含むレスポンスは1件も検出されませんでした。")
+
+            try:
+                OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+                shot_path = OUTPUT_DIR / f"debug_member_{member['id']}.png"
+                page.screenshot(path=str(shot_path), full_page=True)
+                print(f"    [診断] スクリーンショットを保存しました: {shot_path}")
+            except Exception as e:
+                print(f"    [診断] スクリーンショット保存に失敗: {e}")
+
+            page.close()
             continue
+
+        page.close()
 
         try:
             raw_data = json.loads(captured_json)
